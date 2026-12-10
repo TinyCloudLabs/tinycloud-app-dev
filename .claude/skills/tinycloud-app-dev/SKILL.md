@@ -207,8 +207,7 @@ SQL QueryResponse rows are `T[][]` — arrays of arrays. Use positional indexing
 ### Data Vault (Browser Only)
 
 ```typescript
-// Unlock vault (requires signer for key derivation)
-await tc.vault.unlock(signer);
+// The vault is ready after sign-in; no unlock step
 
 // Encrypted put/get (same API shape as KV, but client-side encrypted)
 await tc.vault.put('secrets/api-key', { key: 'sk_live_...' });
@@ -236,7 +235,7 @@ Deep dives on each service are in the `references/` directory alongside this ski
 - `references/sdk-quickstart.md` — Package map, minimal browser + Node.js examples
 - `references/kv-service.md` — Full IKVService interface, option types, prefix patterns
 - `references/sql-service.md` — Full ISQLService interface, row mapping, auto-DDL (Node.js only)
-- `references/vault-service.md` — Full IDataVaultService interface, unlock flow, sharing (browser only)
+- `references/vault-service.md` — Full IDataVaultService interface, encryption network model, sharing (browser only)
 - `references/auth-patterns.md` — OpenKey SDK, TinyCloudWeb/Node configs, DID formats, sign strategies
 - `references/delegations-and-sharing.md` — UCAN delegations, SpaceService, ability strings table
 - `references/backend-patterns.md` — Three-actor architecture, tinyboilerplate, delegation store/cache

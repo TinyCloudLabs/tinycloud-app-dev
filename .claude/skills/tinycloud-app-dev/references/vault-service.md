@@ -4,20 +4,16 @@
 
 ## Encryption Model
 
-- **Client-side X25519 encryption.** Data is encrypted before leaving the device.
-- **Server stores opaque blobs.** The TinyCloud server has no access to encryption keys or plaintext.
-- **Key derivation from wallet signatures.** The user must sign a message to derive encryption keys (vault "unlock").
-- **Sharing via re-encryption.** Data keys are re-encrypted to the recipient's public key — the server never sees plaintext.
+- **Encrypted on the device.** Each value is encrypted locally before it is stored, and its key is sealed to the user's encryption network.
+- **Storage holds ciphertext.** The KV entry at `vault/<key>` is a network envelope (`networkId`, `alg`, `keyVersion`, `ciphertext`, ...).
+- **Ready after sign-in.** There is no unlock step: `put`, `get`, `head`, `list`, `delete` and `getShared` work as soon as the user is signed in.
+- **Reading decrypts on the network.** `get` asks the user's encryption network to decrypt, which needs `decrypt` on that network in the session's permissions.
+- **Sharing via delegations.** The owner delegates reading the entry and decrypting on their network; the recipient reads it with `getShared`.
 
 ## IDataVaultService Interface
 
 ```typescript
 interface IDataVaultService extends IService {
-  // Lifecycle
-  unlock(signer: unknown): Promise<Result<void, VaultError>>;
-  lock(): void;
-  readonly isUnlocked: boolean;
-
   // Core operations
   put(key: string, value: unknown, options?: VaultPutOptions): Promise<Result<void, VaultError>>;
   get<T = unknown>(key: string, options?: VaultGetOptions<T>): Promise<Result<VaultEntry<T>, VaultError>>;
@@ -29,17 +25,8 @@ interface IDataVaultService extends IService {
   putMany(entries: Array<{ key: string; value: unknown; options?: VaultPutOptions }>): Promise<Result<void, VaultError>[]>;
   getMany<T = unknown>(keys: string[], options?: VaultGetOptions<T>): Promise<Result<VaultEntry<T>, VaultError>[]>;
 
-  // Sharing
-  reencrypt(key: string, recipientDID: string, options?: VaultGrantOptions): Promise<Result<void, VaultError>>;
-  /** @deprecated Use reencrypt() instead */
-  grant(key: string, recipientDID: string, options?: VaultGrantOptions): Promise<Result<void, VaultError>>;
-  revoke(key: string, recipientDID: string): Promise<Result<void, VaultError>>;
-  listGrants(key: string): Promise<Result<string[], VaultError>>;
+  // Sharing (pass the delegated KV as options.kv)
   getShared<T = unknown>(grantorDID: string, key: string, options?: VaultGetOptions<T>): Promise<Result<VaultEntry<T>, VaultError>>;
-
-  // Key management
-  readonly publicKey: Uint8Array;
-  resolvePublicKey(did: string): Promise<Result<Uint8Array, VaultError>>;
 }
 ```
 
@@ -57,15 +44,12 @@ interface VaultPutOptions {
 interface VaultGetOptions<T = unknown> {
   deserialize?: (data: Uint8Array) => T;  // Custom deserializer
   raw?: boolean;                          // Return raw decrypted bytes
+  kv?: IKVService;                        // getShared: the KV from the owner's delegation
 }
 
 interface VaultListOptions {
   prefix?: string;         // Filter by prefix
   removePrefix?: boolean;  // Return keys relative to prefix
-}
-
-interface VaultGrantOptions {
-  metadata?: Record<string, string>;  // Grant metadata
 }
 
 interface VaultEntry<T> {
@@ -79,13 +63,13 @@ interface VaultEntry<T> {
 
 ```typescript
 type VaultError = { service: 'vault'; message: string } & (
-  | { code: 'VAULT_LOCKED' }                          // Vault not unlocked
   | { code: 'KEY_NOT_FOUND'; key: string }             // Key doesn't exist
   | { code: 'DECRYPTION_FAILED'; cause?: Error }       // Can't decrypt
+  | { code: 'DECRYPT_DENIED'; key: string }            // Session lacks decrypt on the network
   | { code: 'INTEGRITY_ERROR'; cause?: Error }         // Data corrupted
-  | { code: 'GRANT_NOT_FOUND'; grantor: string; key: string }  // No grant for this key
-  | { code: 'PUBLIC_KEY_NOT_FOUND'; did: string }      // Can't resolve recipient key
+  | { code: 'UNSUPPORTED_FORMAT'; key: string }        // Entry is not a network envelope
   | { code: 'STORAGE_ERROR'; cause: Error }            // Underlying KV error
+  // ...plus write conditions and node errors (ALREADY_EXISTS, ETAG_MISMATCH, PERMISSION_DENIED, ...)
 );
 ```
 
@@ -100,48 +84,13 @@ For delegation ability strings:
 | LIST | `tinycloud.vault/list` |
 | DELETE | `tinycloud.vault/del` |
 | HEAD | `tinycloud.vault/metadata` |
-| GRANT | `tinycloud.vault/grant` |
-| REVOKE | `tinycloud.vault/revoke` |
-
-## Vault Unlock with OpenKey
-
-The vault must be unlocked before any operations. With OpenKey, create a signer that bridges the wallet signature:
-
-```typescript
-import { OpenKey } from '@openkey/sdk';
-
-class OpenKeyVaultSigner {
-  constructor(private openkey: OpenKey, private keyId: string) {}
-
-  async signMessage(message: string): Promise<string> {
-    const result = await this.openkey.signMessage({
-      message,
-      keyId: this.keyId,
-    });
-    return result.signature;
-  }
-}
-
-// Usage
-const signer = new OpenKeyVaultSigner(openkey, authResult.keyId);
-const unlockResult = await tc.vault.unlock(signer);
-if (!unlockResult.ok) {
-  console.error('Vault unlock failed:', unlockResult.error.message);
-}
-```
 
 ## Common Patterns
 
-### Unlock, Put, Get
+### Put, Get
 
 ```typescript
-// Always check if unlocked first
-if (!tc.vault.isUnlocked) {
-  const signer = new OpenKeyVaultSigner(openkey, authResult.keyId);
-  await tc.vault.unlock(signer);
-}
-
-// Store encrypted data
+// Store encrypted data (no unlock step: the vault is ready after sign-in)
 await tc.vault.put('medical/records', {
   bloodType: 'O+',
   allergies: ['penicillin'],
@@ -214,65 +163,25 @@ for (const r of getResults) {
 }
 ```
 
-### Lock Vault
-
-```typescript
-// Clear all key material from memory
-tc.vault.lock();
-console.log(tc.vault.isUnlocked);  // false
-```
-
 ## Sharing Encrypted Data
 
-### Share with Another User (reencrypt)
+### Share with Another User
 
-Re-encrypts the data key to the recipient's X25519 public key. The recipient can then decrypt with their own keys.
-
-```typescript
-const recipientDID = 'did:pkh:eip155:1:0xBob...';
-
-// Share a key
-const shareResult = await tc.vault.reencrypt('medical/records', recipientDID);
-if (!shareResult.ok) {
-  if (shareResult.error.code === 'PUBLIC_KEY_NOT_FOUND') {
-    console.error('Recipient has no vault public key');
-  }
-}
-```
+The owner gives the recipient a delegation that covers reading the entry (`vault/<key>` in KV) and `decrypt` on the owner's encryption network. Nothing is re-encrypted per recipient.
 
 ### Recipient Reads Shared Data
 
 ```typescript
 // Bob reads data shared by Alice
 const aliceDID = 'did:pkh:eip155:1:0xAlice...';
+const access = await bobTc.useDelegation(delegationFromAlice);
 const shared = await bobTc.vault.getShared<{ bloodType: string }>(
   aliceDID,
-  'medical/records'
+  'medical/records',
+  { kv: access.kv }
 );
 if (shared.ok) {
   console.log(shared.data.value.bloodType);
-}
-```
-
-### List and Revoke Grants
-
-```typescript
-// See who has access
-const grants = await tc.vault.listGrants('medical/records');
-if (grants.ok) {
-  console.log(grants.data);  // ['did:pkh:eip155:1:0xBob...']
-}
-
-// Revoke access
-await tc.vault.revoke('medical/records', 'did:pkh:eip155:1:0xBob...');
-```
-
-### Resolve Public Key
-
-```typescript
-const pubKey = await tc.vault.resolvePublicKey('did:pkh:eip155:1:0xBob...');
-if (pubKey.ok) {
-  console.log(pubKey.data);  // Uint8Array (X25519 public key)
 }
 ```
 
@@ -280,11 +189,11 @@ if (pubKey.ok) {
 
 | Criteria | KV | Vault |
 |----------|:---:|:---:|
-| Encryption | None (plaintext on server) | Client-side X25519 |
+| Encryption | None (plaintext on server) | Client-side, key sealed to the encryption network |
 | Performance | Faster (no encrypt/decrypt) | Slower (crypto overhead) |
-| Sharing | Via delegations (server enforced) | Via reencrypt (cryptographic) |
+| Sharing | Via delegations (server enforced) | Via delegations (read + network decrypt) |
 | Platform | Browser + Node.js | Browser only |
-| Unlock required | No | Yes (wallet signature) |
+| Unlock required | No | No |
 | Use for | Settings, profiles, files, metadata | Passwords, API keys, medical data, PII |
 
 **Rule of thumb:** Use KV by default. Use Vault only when the data is sensitive enough that you wouldn't want even the server operator to see it.
