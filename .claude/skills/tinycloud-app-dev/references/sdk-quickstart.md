@@ -5,7 +5,7 @@
 | Package | Purpose | Install |
 |---------|---------|---------|
 | `@tinycloud/web-sdk` | Browser SDK (KV + Vault + Delegations) | `npm i @tinycloud/web-sdk` |
-| `@tinycloud/node-sdk` | Node.js SDK (KV + SQL + Delegations) | `npm i @tinycloud/node-sdk` |
+| `@tinycloud/node-sdk` | Node.js SDK (KV + SQL + Vault + Delegations) | `npm i @tinycloud/node-sdk` |
 | `@tinycloud/sdk-core` | Shared core types | Auto-installed as dependency |
 | `@tinycloud/sdk-services` | Service interfaces (IKVService, etc.) | Auto-installed as dependency |
 | `@openkey/sdk` | Browser auth (passkeys, OAuth 2.1) | `npm i @openkey/sdk` |

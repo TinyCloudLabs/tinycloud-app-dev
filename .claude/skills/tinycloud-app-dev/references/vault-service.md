@@ -1,6 +1,6 @@
 # Data Vault Service Reference
 
-> **Platform: Browser only.** DataVaultService is available in `@tinycloud/web-sdk` (`TinyCloudWeb`). It is **NOT** available in `@tinycloud/node-sdk` (`TinyCloudNode`). Do not attempt to use `tc.vault` in Node.js apps.
+> **Platform: Browser and Node.js.** DataVaultService is available in both `@tinycloud/web-sdk` (`TinyCloudWeb`) and `@tinycloud/node-sdk` (`TinyCloudNode`).
 
 ## Encryption Model
 
@@ -192,7 +192,7 @@ if (shared.ok) {
 | Encryption | None (plaintext on server) | Client-side, key sealed to the encryption network |
 | Performance | Faster (no encrypt/decrypt) | Slower (crypto overhead) |
 | Sharing | Via delegations (server enforced) | Via delegations (read + network decrypt) |
-| Platform | Browser + Node.js | Browser only |
+| Platform | Browser + Node.js | Browser + Node.js |
 | Unlock required | No | No |
 | Use for | Settings, profiles, files, metadata | Passwords, API keys, medical data, PII |
 

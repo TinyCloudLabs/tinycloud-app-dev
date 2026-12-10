@@ -15,7 +15,7 @@ TinyCloud is a decentralized data platform where users own their data in "spaces
 |---------|:---:|:---:|
 | KVService | Yes | Yes |
 | SQLService | No | Yes |
-| DataVaultService | Yes | No |
+| DataVaultService | Yes | Yes |
 | Delegations | Yes | Yes |
 
 ## Install
@@ -115,7 +115,7 @@ For full-stack apps, see `references/backend-patterns.md` for the three-actor ar
 |----------|---------|---------|
 | JSON, files, key-value data | KV | `references/kv-service.md` |
 | Relational data, queries, joins | SQL (Node.js only) | `references/sql-service.md` |
-| Sensitive/encrypted data | Vault (browser only) | `references/vault-service.md` |
+| Sensitive/encrypted data | Vault | `references/vault-service.md` |
 | Multi-user access | Delegations | `references/delegations-and-sharing.md` |
 
 ## Critical Patterns
@@ -204,7 +204,7 @@ if (result.ok) {
 
 SQL QueryResponse rows are `T[][]` — arrays of arrays. Use positional indexing (`row[0]`, `row[1]`), not property access (`row.title`).
 
-### Data Vault (Browser Only)
+### Data Vault
 
 ```typescript
 // The vault is ready after sign-in; no unlock step
@@ -218,7 +218,6 @@ if (secret.ok) console.log(secret.data.value);
 ## What NOT to Do
 
 - **No `tc.sql` in browser** — SQLService is `@tinycloud/node-sdk` only.
-- **No `tc.vault` in Node.js** — DataVaultService is `@tinycloud/web-sdk` only.
 - **No `.data` without `.ok` check** — all service methods return Result types.
 - **No session key DID for delegations** — use `tc.did` after signIn (primary DID).
 - **No "namespace" or "orbit"** — the correct term is "space."
@@ -235,7 +234,7 @@ Deep dives on each service are in the `references/` directory alongside this ski
 - `references/sdk-quickstart.md` — Package map, minimal browser + Node.js examples
 - `references/kv-service.md` — Full IKVService interface, option types, prefix patterns
 - `references/sql-service.md` — Full ISQLService interface, row mapping, auto-DDL (Node.js only)
-- `references/vault-service.md` — Full IDataVaultService interface, encryption network model, sharing (browser only)
+- `references/vault-service.md` — Full IDataVaultService interface, encryption network model, sharing
 - `references/auth-patterns.md` — OpenKey SDK, TinyCloudWeb/Node configs, DID formats, sign strategies
 - `references/delegations-and-sharing.md` — UCAN delegations, SpaceService, ability strings table
 - `references/backend-patterns.md` — Three-actor architecture, tinyboilerplate, delegation store/cache

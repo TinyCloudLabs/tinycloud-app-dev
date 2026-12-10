@@ -66,8 +66,6 @@ async createDelegation(params: {
 | Vault | List | `tinycloud.vault/list` |
 | Vault | Delete | `tinycloud.vault/del` |
 | Vault | Metadata | `tinycloud.vault/metadata` |
-| Vault | Grant | `tinycloud.vault/grant` |
-| Vault | Revoke | `tinycloud.vault/revoke` |
 
 ## Delegation Chain Rules
 
