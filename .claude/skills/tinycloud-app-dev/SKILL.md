@@ -95,9 +95,19 @@ await tc.kv.delete('old-key');
 
 // Prefix isolation (recommended for multi-app spaces)
 const appKV = tc.kv.withPrefix('/myapp');
-await appKV.put('config', { version: 2 });
+const putRes = await appKV.put('config', { version: 2 });
+if (putRes.ok) {
+  // put() already returns the committed ETag — no follow-up get() needed
+  const etag = putRes.data.headers.etag;
+}
 // Stored at: /myapp/config
+
+// Batch hydration (max 100 keys/call) and incremental delta sync (explicit tinycloud.kv/sync)
+const batch = await tc.kv.batchGet(['users/1', 'users/2']);
+const delta = await tc.kv.changes({ prefix: 'users/', cursor, limit: 100 });
 ```
+
+Prefer reactive hooks (`tc.hooks.subscribe()` with `onReady` + `tc.kv.changes()`, or `tc.hooks.register()` webhooks on backends) over polling loops, and enable read-through caching (`replication: { enabled: true, prefixes: ['myapp/'] }`) on hot paths. See [Data Access Best Practices](https://docs.tinycloud.xyz/guides/data-access-best-practices).
 
 ## Choosing the Right Architecture
 
@@ -113,8 +123,8 @@ For full-stack apps, see `references/backend-patterns.md` for the three-actor ar
 
 | Use case | Service | Details |
 |----------|---------|---------|
-| JSON, files, key-value data | KV | `references/kv-service.md` |
-| Relational data, queries, joins | SQL (Node.js only) | `references/sql-service.md` |
+| Blobs, documents, config, prefix delta sync | KV | `references/kv-service.md` |
+| Structured or queryable collections (>10–20 items), joins, filters | SQL (Node.js only) | `references/sql-service.md` |
 | Sensitive/encrypted data | Vault | `references/vault-service.md` |
 | Multi-user access | Delegations | `references/delegations-and-sharing.md` |
 
@@ -226,6 +236,10 @@ if (secret.ok) console.log(secret.data.value);
 - **No `row.title` from SQL** — rows are arrays, use `row[0]`, `row[1]`, etc.
 - **No `expiry: Date` for delegations** — use `expiryMs: number` (milliseconds from now).
 - **No inline `OpenKeyEIP1193Provider`** — import it from `@openkey/sdk`.
+- **No polling `kv.list()` / `kv.get()` loops** — use `tc.hooks.subscribe()` (`onReady` + `tc.kv.changes()`) or `tc.hooks.register()`; if fallback polling is unavoidable, keep intervals `>= 5` minutes, pause when hidden, and back off exponentially.
+- **No N+1 KV scans for structured collections** — datasets over 10–20 queryable items belong in SQLite (`tc.sql`); for bounded KV hydration use `batchGet()` / `batchHead()` (max 100 keys).
+- **No post-put `kv.get()` readbacks or hot-path `{ source: 'network' }`** — read the committed `headers.etag` returned by `kv.put()`, enable `replication: { enabled: true }`, and reserve `{ source: 'network' }` for strict consistency checks.
+- **No per-request `signIn()` or throwaway keys** — persist and reuse `restoreSession()` and `useDelegation()` handles across requests.
 
 ## Reference Docs
 
@@ -255,6 +269,7 @@ Provides: OpenKey auth, delegation management, KV + SQL + DuckDB storage, React 
 
 ## Public Resources
 
+- Data-access best practices: https://docs.tinycloud.xyz/guides/data-access-best-practices
 - TinyCloud node: https://node.tinycloud.xyz
 - OpenKey: https://openkey.so
 - npm: `@tinycloud/web-sdk`, `@tinycloud/node-sdk`, `@openkey/sdk`
