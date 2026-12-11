@@ -8,12 +8,12 @@ Known issues, gotchas, and platform gaps. Consult this before generating any Tin
 |---------|:---:|:---:|
 | KVService | Yes | Yes |
 | SQLService | **No** | Yes |
-| DataVaultService | Yes | **No** |
+| DataVaultService | Yes | Yes |
 | OpenKey auth | Yes (browser) | No (uses private key) |
 | Delegations | Yes | Yes |
 | Session persistence | localStorage / custom | Memory / File / custom |
 
-Never generate SQLService code for web-sdk apps or DataVaultService code for node-sdk apps.
+Never generate SQLService code for web-sdk apps.
 
 ## Result Pattern
 

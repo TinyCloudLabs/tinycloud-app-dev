@@ -47,7 +47,7 @@ The agent will scaffold working code with correct API signatures, error handling
     ├── sdk-quickstart.md                 # Package map + minimal examples
     ├── kv-service.md                     # KV service interface + patterns
     ├── sql-service.md                    # SQL service interface (Node.js only)
-    ├── vault-service.md                  # Encrypted storage interface (browser only)
+    ├── vault-service.md                  # Encrypted storage interface
     ├── auth-patterns.md                  # OpenKey auth + TinyCloud session setup
     ├── delegations-and-sharing.md        # UCAN delegations + sharing
     ├── backend-patterns.md              # Three-actor architecture + tinyboilerplate
@@ -104,7 +104,7 @@ See `references/backend-patterns.md` for the three-actor architecture.
 |---------|------|:---:|:---:|
 | **KV** | Key-value storage (JSON, binary) | Yes | Yes |
 | **SQL** | SQLite databases | No | Yes |
-| **Vault** | Client-side encrypted storage | Yes | No |
+| **Vault** | Client-side encrypted storage | Yes | Yes |
 | **Delegations** | Capability-based access sharing | Yes | Yes |
 
 ## Links
