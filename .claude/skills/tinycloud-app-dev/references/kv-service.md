@@ -9,14 +9,20 @@ Available on both web-sdk (`TinyCloudWeb`) and node-sdk (`TinyCloudNode`).
 ```typescript
 interface IKVService extends IService {
   get<T = unknown>(key: string, options?: KVGetOptions): Promise<Result<KVResponse<T>>>;
+  batchGet<T = unknown>(keys: string[], options?: KVGetOptions): Promise<Result<KVBatchReadResponse<T>>>;
   put(key: string, value: unknown, options?: KVPutOptions): Promise<Result<KVResponse<void>>>;
+  batchPut(items: KVBatchPutItem[], options?: KVBatchPutOptions): Promise<Result<KVBatchPutResponse>>;
   list(options?: KVListOptions): Promise<Result<KVListResponse>>;
-  delete(key: string, options?: KVDeleteOptions): Promise<Result<void>>;
+  changes(options: KVChangesOptions): Promise<Result<KVChangesResponse>>;
+  delete(key: string, options?: KVDeleteOptions): Promise<Result<KVResponse<void>>>;
   head(key: string, options?: KVHeadOptions): Promise<Result<KVResponse<void>>>;
+  batchHead(keys: string[], options?: KVHeadOptions): Promise<Result<KVBatchReadResponse<void>>>;
   withPrefix(prefix: string): IPrefixedKVService;
   readonly config: KVServiceConfig;
 }
 ```
+
+Use KV for unstructured blobs, documents, preferences, and per-key state. For structured or queryable collections over ~10–20 items, use [SQLite](sql-service.md) so filtering and sorting take one query instead of `list()` + *N* `get()` calls.
 
 All methods return `Result<T>` — always check `.ok` before accessing `.data`. See [common-pitfalls.md](common-pitfalls.md) for the Result pattern.
 
@@ -27,7 +33,10 @@ All methods return `Result<T>` — always check `.ok` before accessing `.data`. 
 ```typescript
 interface KVGetOptions {
   prefix?: string;
-  raw?: boolean;        // Return raw text instead of parsed JSON
+  source?: 'network';       // Bypass local read-through replica ONLY when strictly required
+  raw?: boolean;            // Return raw text instead of parsed JSON
+  binary?: boolean;         // Return Uint8Array bytes
+  maxResponseBytes?: number;
   timeout?: number;
   signal?: AbortSignal;
 }
@@ -38,6 +47,8 @@ interface KVGetOptions {
 ```typescript
 interface KVPutOptions {
   prefix?: string;
+  ifMatch?: string;                  // Conditional update matching ETag
+  ifNoneMatch?: '*';                 // Write only if key does not exist yet
   contentType?: string;              // Default: 'application/json' for objects
   metadata?: Record<string, string>; // Custom metadata headers
   timeout?: number;
@@ -50,9 +61,25 @@ interface KVPutOptions {
 ```typescript
 interface KVListOptions {
   prefix?: string;
+  source?: 'network';     // Bypass local read-through replica ONLY when strictly required
   path?: string;          // Additional path appended to prefix
   removePrefix?: boolean; // Return keys relative to prefix
   raw?: boolean;
+  limit?: number;         // 1..1000
+  cursor?: string;        // Opaque pagination cursor
+  timeout?: number;
+  signal?: AbortSignal;
+}
+```
+
+### KVChangesOptions
+
+```typescript
+interface KVChangesOptions {
+  prefix: string;         // Space-relative non-empty prefix (omitted on IPrefixedKVService)
+  cursor?: string;        // Opaque cursor from previous page
+  limit?: number;         // 1..1000 (node default 500)
+  retentionGrant?: string;
   timeout?: number;
   signal?: AbortSignal;
 }
@@ -106,12 +133,44 @@ interface KVResponseHeaders {
 ```typescript
 interface KVListResponse {
   keys: string[];
+  truncated?: boolean;
+  nextCursor?: string;
+}
+```
+
+### KVBatchReadResponse and KVBatchPutResponse
+
+```typescript
+interface KVBatchReadResponse<T = unknown> {
+  results: Array<{ key: string; result: Result<KVResponse<T>> }>;
+  count: number;
+}
+
+interface KVBatchPutResponse {
+  written: string[];
+  count: number;
+}
+```
+
+### KVChangesResponse
+
+```typescript
+type KVChange =
+  | { key: string; deleted: false; etag: string; metadata: Record<string, string> }
+  | { key: string; deleted: true };
+
+interface KVChangesResponse {
+  changes: KVChange[];
+  more: boolean;
+  cursor: string;
+  source: { nodeDid: string; space: string; prefix: string };
+  authority: { notBefore: string | null; expiresAt: string | null; retainUntil: string | null };
 }
 ```
 
 ## KVAction Constants
 
-Used when creating delegations that grant KV permissions.
+Used when creating delegations or manifests that grant KV permissions. `SYNC` and `RETAIN` must be granted explicitly; neither `*` nor `tinycloud.kv/*` implies them.
 
 ```typescript
 const KVAction = {
@@ -120,6 +179,8 @@ const KVAction = {
   LIST: 'tinycloud.kv/list',
   DELETE: 'tinycloud.kv/del',
   HEAD: 'tinycloud.kv/metadata',
+  SYNC: 'tinycloud.kv/sync',
+  RETAIN: 'tinycloud.kv/retain',
 } as const;
 ```
 
@@ -324,3 +385,50 @@ const result = await sharedKV.get<{ photos: string[] }>('album/vacation');
 ```
 
 Space-scoped KV requires either ownership of the target space or a valid delegation granting the appropriate `KVAction`.
+
+### Batch Reads and Writes (Max 100 Keys for Reads)
+
+Use `batchGet()` or `batchHead()` (maximum **100 keys** per invocation) for bounded initial hydration or metadata checks, and `batchPut()` for writing multiple related keys in one call. Never place `batchGet()` or `batchHead()` inside a polling loop.
+
+```typescript
+const chunk = keys.slice(0, 100);
+const batch = await tc.kv.batchGet<{ title: string }>(chunk);
+if (batch.ok) {
+  for (const item of batch.data.results) {
+    if (item.result.ok) {
+      cache.set(item.key, item.result.data.data, item.result.data.headers.etag);
+    }
+  }
+}
+```
+
+### Delta Sync with `changes()` and Write Hooks
+
+Prefer `tc.hooks.subscribe()` (with `onReady` calling `changes()`) or `tc.hooks.register()` webhooks over polling timers. Keep `page.data.cursor` and page while `page.data.more` is true; reset `cursor` to `undefined` on `KV_SYNC_RESET_REQUIRED`. Remember that `tinycloud.kv/sync` must be requested explicitly.
+
+```typescript
+let cursor: string | undefined;
+let more = true;
+while (more) {
+  const page = await tc.kv.changes({ prefix: 'notes/', cursor, limit: 100 });
+  if (!page.ok) {
+    if (page.error.code === 'KV_SYNC_RESET_REQUIRED') {
+      cursor = undefined;
+      continue;
+    }
+    break;
+  }
+  for (const change of page.data.changes) {
+    if (change.deleted) cache.delete(change.key);
+    else if (cache.etag(change.key) !== change.etag) await refreshKey(change.key);
+  }
+  cursor = page.data.cursor;
+  more = page.data.more;
+}
+```
+
+### Read-Through Replicas and ETag-on-Put
+
+- Configure `replication: { enabled: true, prefixes: ['notes/'] }` (`registerBrowserReplica(browserReplicaPlugin)` on web; `sqliteReplicaStorage` on Node) so repeated reads stay local and avoid `{ source: 'network' }` on hot paths.
+- Keep `putRes.data.headers.etag` returned by `tc.kv.put()` instead of doing a redundant read-after-write `kv.get()`, and pass `{ ifMatch }` / `{ ifNoneMatch: '*' }` for optimistic concurrency.
+- Full guide: https://docs.tinycloud.xyz/guides/data-access-best-practices.

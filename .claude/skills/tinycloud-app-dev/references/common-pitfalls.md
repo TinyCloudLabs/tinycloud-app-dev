@@ -202,3 +202,45 @@ const provider = new OpenKeyEIP1193Provider(openkey, authResult, config);
 // CORRECT: 2 args
 const provider = new OpenKeyEIP1193Provider(openkey, authResult);
 ```
+
+## Polling Loops Instead of Write Hooks or Delta Sync
+
+Never run short `setInterval` timers calling `kv.list()`, `batchHead()`, or `kv.get()` to detect changes:
+
+- Use `tc.hooks.subscribe()` (SSE) with `onReady` triggering a `tc.kv.changes()` catch-up pass on initial ready and reconnects.
+- Use `tc.hooks.register()` webhooks for backend consumers.
+- When fallback polling cannot be avoided, enforce intervals `>= 5` minutes (`300_000` ms), pause while `document.visibilityState !== 'visible'`, and apply exponential backoff on errors or empty diffs.
+- Request `tinycloud.kv/sync` explicitly (`KVAction.SYNC`); wildcards `*` and `tinycloud.kv/*` never imply it.
+
+## N+1 KV Scans Instead of Batching or SQLite
+
+```typescript
+// WRONG: N+1 scan on every render or request
+const list = await tc.kv.list({ prefix: 'items/' });
+if (list.ok) {
+  const items = await Promise.all(list.data.keys.map((k) => tc.kv.get(k)));
+}
+```
+
+- For structured or queryable collections over ~10–20 items, store rows in SQLite (`tc.sql`) so filtering, sorting, and pagination run in a single `query()`. Keep large blobs in KV with a SQLite metadata index if needed.
+- For bounded initial KV hydration of known keys, use `tc.kv.batchGet()` / `tc.kv.batchHead()` (up to 100 keys per call) or read-through local replicas (`replication: { enabled: true }`).
+
+## Post-Put Readbacks and Hot-Path `{ source: 'network' }`
+
+```typescript
+// WRONG: redundant network round trip after every write
+await tc.kv.put('notes/today', doc);
+const reread = await tc.kv.get('notes/today', { source: 'network' });
+
+// CORRECT: keep the committed ETag from put() and let caches/hooks serve reads
+const res = await tc.kv.put('notes/today', doc, { ifMatch: knownEtag });
+if (res.ok) knownEtag = res.data.headers.etag;
+```
+
+Reserve `{ source: 'network' }` strictly for authoritative existence checks or conflict resolution, never hot render/API paths.
+
+## Re-Signing or Minting Throwaway Keys in Request Loops
+
+- In browsers, keep `persistSession: true` and call `restoreSession()` / `signIn()` instead of forcing repeated wallet prompts.
+- In Node backends/workers, persist `tc.restorableSession` securely and restore with `tc.restoreSession(savedSession)`, and reuse `tc.useDelegation(delegation)` handles across requests instead of minting ephemeral keys or re-running delegation activation on every call.
+- Full guide: https://docs.tinycloud.xyz/guides/data-access-best-practices.

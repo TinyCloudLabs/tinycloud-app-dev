@@ -24,6 +24,16 @@ interface ISQLService extends IService {
 
 Shortcut methods (`query`, `execute`, `batch`) operate on the default database. Use `db(name)` for named databases.
 
+## When to Choose SQLite vs. KV
+
+| Pattern | Recommended store | Rationale |
+| --- | --- | --- |
+| Collections >10–20 structured items, filtering, sorting, joins, pagination | **SQLite (`tc.sql`)** | Runs in 1 query with indexes and transactions instead of `kv.list()` + *N* `kv.get()` |
+| Documents, binary blobs, media, per-key settings, sync checkpoints | **KV (`tc.kv`)** | Direct key lookup, conditional CAS writes (`ifMatch`), and `kv.changes()` sync |
+| Searchable/sortable blobs | **Hybrid** | Store blobs in KV and keep key path, ETag, and queryable metadata in SQLite |
+
+See [Data Access Best Practices](https://docs.tinycloud.xyz/guides/data-access-best-practices).
+
 ## IDatabaseHandle Interface
 
 ```typescript
